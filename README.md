@@ -191,10 +191,18 @@ function PushSetup() {
 
 Pass the data payload of every notification you receive to `handlePushNotification`. Postles pushes trigger a check for waiting in-app messages, anything else is ignored.
 
+With Expo:
+
 ```tsx
 const subscription = Notifications.addNotificationReceivedListener((notification) => {
     postles.handlePushNotification(notification.request.content.data)
 })
+```
+
+With `@react-native-firebase/messaging`:
+
+```tsx
+const unsubscribe = messaging().onMessage((message) => postles.handlePushNotification(message.data))
 ```
 
 ### With @react-native-community/push-notification-ios
@@ -222,7 +230,11 @@ function PushSetup() {
 
 In-app messages require `react-native-webview`.
 
-Your app does not need to fetch messages itself. While `autoShow` is on, `useInAppMessages` shows waiting messages as soon as it can: when it mounts, every time the app returns to the foreground, and whenever you hand a Postles push to `handlePushNotification`. Checks are limited to one every 30 seconds, so returning to the app repeatedly only results in a single request. Mount the hook where you want those checks to happen: near the root of your app for whole-app coverage, or on a single screen if that is the only place messages should appear. Set `autoShow: false` to fetch only when you call `refresh()`.
+Your app does not need to fetch messages itself. While `autoShow` is on, `useInAppMessages` shows waiting messages as soon as it can: when it mounts, every time the app returns to the foreground, and whenever you hand a Postles push to `handlePushNotification`. These checks are limited to one every 30 seconds, so returning to the app repeatedly only results in a single request. Mount the hook where you want those checks to happen: near the root of your app for whole-app coverage, or on a single screen if that is the only place messages should appear. Set `autoShow: false` to fetch only when you call `refresh()`.
+
+When Postles sends an in-app message, it follows it with a silent push. Hand that push to `handlePushNotification` and the hook fetches straight away, without waiting out the 30 second limit, and shows the message immediately. This happens with `autoShow: false` too. Each new message passes through `onNew` first, so that is where your app decides to show, skip or consume it.
+
+Messages only show while the app is open. A push that arrives while the app is in the background shows its message the next time the app comes to the foreground.
 
 ```tsx
 import { useInAppMessages, InAppMessage } from '@postles/react-native-sdk'
@@ -411,7 +423,7 @@ Returns the `Postles` instance from context, or `null` while the SDK is initiali
 | `.subscribeTopic(id)` | Subscribe the user to a topic |
 | `.unsubscribeTopic(id)` | Unsubscribe the user from a topic |
 | `.handlePushNotification(data)` | Check for in-app messages when a Postles push arrives |
-| `.requestInAppRefresh()` | Trigger a throttled in-app message check yourself |
+| `.requestInAppRefresh(options?)` | Trigger an in-app message check yourself; throttled unless `{ fresh: true }` |
 | `.reset()` | Reset session on logout |
 | `.isPostlesDeepLink(url)` | Check if URL is a Postles deep link |
 | `.handleDeepLink(url)` | Track click and open the destination URL |
@@ -422,7 +434,7 @@ Returns the `Postles` instance from context, or `null` while the SDK is initiali
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `autoShow` | `boolean` | `true` | Fetch and show notifications on mount, on foreground, and on push receipt |
+| `autoShow` | `boolean` | `true` | Fetch and show notifications on mount, on foreground, and on push receipt. Silent in-app pushes show even when `false` |
 | `useDarkMode` | `boolean` | `false` | Apply dark mode CSS class to HTML notifications |
 | `onNew` | `(n) => 'show' \| 'skip' \| 'consume'` | `'show'` | Filter or consume individual notifications |
 | `onAction` | `(action, context, n) => void` | — | Called when the user triggers an action |

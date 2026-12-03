@@ -4,11 +4,12 @@ import type {
     PostlesNotification,
     InAppAction,
     InAppDisplayState,
+    InAppRefreshOptions,
 } from '../models'
 import { usePostles } from './usePostles'
 
 export interface UseInAppMessagesOptions {
-    /** Automatically fetch and show notifications. Default: true */
+    /** Fetch and show on mount, foreground and push; silent in-app pushes show even when false. Default: true */
     autoShow?: boolean
     /** Apply dark mode CSS class to HTML notifications. Default: false */
     useDarkMode?: boolean
@@ -118,11 +119,11 @@ export function useInAppMessages(
         [postles, showNext]
     )
 
-    const refresh = useCallback(() => {
+    const refresh = useCallback((options?: InAppRefreshOptions) => {
         if (!postles) return
 
         postles
-            .getNotifications()
+            .getNotifications({ fresh: options?.fresh === true })
             .then((page) => processNotifications(page.results))
             .catch((err) => {
                 callbacks.current.onError?.(
@@ -147,18 +148,21 @@ export function useInAppMessages(
     }, [autoShow, postles, refresh])
 
     useEffect(() => {
+        if (!postles) return
+
+        return postles.onInAppRefresh((options) => {
+            if (autoShow || options.fresh) refresh(options)
+        })
+    }, [autoShow, postles, refresh])
+
+    useEffect(() => {
         if (!autoShow || !postles) return
 
-        const unsubscribe = postles.onInAppRefresh(refresh)
         const subscription = AppState.addEventListener('change', (state) => {
             if (state === 'active') postles.requestInAppRefresh()
         })
-
-        return () => {
-            unsubscribe()
-            subscription.remove()
-        }
-    }, [autoShow, postles, refresh])
+        return () => subscription.remove()
+    }, [autoShow, postles])
 
     return {
         currentNotification,

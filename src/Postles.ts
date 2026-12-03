@@ -9,6 +9,7 @@ import type {
     TrackParams,
     DeviceRegistrationParams,
     PostlesNotification,
+    InAppRefreshOptions,
     Page,
     SubscriptionPreference,
     SubscriptionState,
@@ -24,6 +25,14 @@ import { getDeviceInfo, getDeviceLocale, getDeviceTimezone } from './device'
 
 const inAppFetchThrottleMs = 30_000
 
+const isSilentInAppPush = (data: Record<string, any>): boolean => {
+    const check = data.check_in_app_messages
+    if (check === true || check === 'true') return true
+
+    const aps = data.aps
+    return Number(aps?.['content-available']) === 1 && !aps.alert
+}
+
 export class Postles {
     private config: PostlesConfig
     private network: NetworkManager
@@ -32,8 +41,9 @@ export class Postles {
     private externalId: string | null = null
     private deviceId: string
     private lastInAppFetch = 0
-    private inAppRefreshListeners = new Set<() => void>()
+    private inAppRefreshListeners = new Set<(options: InAppRefreshOptions) => void>()
     private notificationsInFlight: Promise<Page<PostlesNotification>> | null = null
+    private notificationsQueued: Promise<Page<PostlesNotification>> | null = null
 
     private constructor(
         config: PostlesConfig,
@@ -163,17 +173,28 @@ export class Postles {
         await this.network.post('devices', device)
     }
 
-    /**
-     * Fetch in-app notifications for the current user.
-     */
-    getNotifications(): Promise<Page<PostlesNotification>> {
-        if (this.notificationsInFlight) return this.notificationsInFlight
+    /** Fetch in-app notifications; with `fresh`, refetch after any request already running. */
+    getNotifications(options: InAppRefreshOptions = {}): Promise<Page<PostlesNotification>> {
+        const inFlight = this.notificationsInFlight
+        if (!inFlight) return this.startNotificationsFetch()
+        if (!options.fresh) return inFlight
 
+        this.notificationsQueued ??= inFlight
+            .catch(() => undefined)
+            .then(() => {
+                this.notificationsQueued = null
+                return this.startNotificationsFetch()
+            })
+        return this.notificationsQueued
+    }
+
+    private startNotificationsFetch(): Promise<Page<PostlesNotification>> {
         this.lastInAppFetch = Date.now()
-        this.notificationsInFlight = this.fetchNotifications().finally(() => {
-            this.notificationsInFlight = null
+        const request = this.fetchNotifications().finally(() => {
+            if (this.notificationsInFlight === request) this.notificationsInFlight = null
         })
-        return this.notificationsInFlight
+        this.notificationsInFlight = request
+        return request
     }
 
     private async fetchNotifications(): Promise<Page<PostlesNotification>> {
@@ -200,26 +221,28 @@ export class Postles {
         await this.network.put(`notifications/${notification.id}`, this.currentUser())
     }
 
-    onInAppRefresh(listener: () => void): () => void {
+    onInAppRefresh(listener: (options: InAppRefreshOptions) => void): () => void {
         this.inAppRefreshListeners.add(listener)
         return () => {
             this.inAppRefreshListeners.delete(listener)
         }
     }
 
-    requestInAppRefresh(): boolean {
+    /** Ask mounted `useInAppMessages` hooks to check for messages, once per 30 seconds unless `fresh`. */
+    requestInAppRefresh(options: InAppRefreshOptions = {}): boolean {
+        const fresh = options.fresh === true
         const elapsed = Date.now() - this.lastInAppFetch
-        if (elapsed >= 0 && elapsed < inAppFetchThrottleMs) return false
+        if (!fresh && elapsed >= 0 && elapsed < inAppFetchThrottleMs) return false
 
-        this.inAppRefreshListeners.forEach((listener) => listener())
+        this.inAppRefreshListeners.forEach((listener) => listener({ fresh }))
         return true
     }
 
-    /** Returns true when the push came from Postles; any other push is ignored. */
+    /** Returns true when the push came from Postles; a silent in-app push skips the 30 second limit. */
     handlePushNotification(data?: Record<string, any> | null): boolean {
         if (!data || data.postles === undefined) return false
 
-        this.requestInAppRefresh()
+        this.requestInAppRefresh({ fresh: isSilentInAppPush(data) })
         return true
     }
 
