@@ -9,6 +9,7 @@ export type {
     Page,
     InAppAction,
     InAppDisplayState,
+    InAppRefreshOptions,
     IdentifyParams,
     TrackParams,
     DeviceRegistrationParams,

@@ -122,6 +122,11 @@ export interface SubscriptionPreference {
 export type InAppAction = 'dismiss' | 'custom'
 export type InAppDisplayState = 'show' | 'skip' | 'consume'
 
+export interface InAppRefreshOptions {
+    /** Skip the 30 second limit and any fetch already running; set for silent in-app pushes. */
+    fresh?: boolean
+}
+
 // Public API parameter types (user-facing, camelCase)
 export interface IdentifyParams {
     id: string
