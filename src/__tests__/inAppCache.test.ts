@@ -6,6 +6,7 @@ vi.mock('react-native', () => ({
     Linking: { openURL: vi.fn() },
     Platform: { OS: 'ios' },
     NativeModules: {},
+    AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
 }))
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -50,8 +51,20 @@ const mockNetwork = (pages: Record<string, unknown>, failPuts = false) => {
     return { fetchMock, calls }
 }
 
-const createSdk = () =>
-    Postles.create({ apiKey: 'public-key', urlEndpoint: 'https://postles.test' })
+const createSdk = (inAppCacheMaxAgeMs?: number) =>
+    Postles.create({
+        apiKey: 'public-key',
+        urlEndpoint: 'https://postles.test',
+        inAppCacheMaxAgeMs,
+    })
+
+const filledSdk = async (inAppCacheMaxAgeMs?: number) => {
+    const network = mockNetwork({ notifications: { results: [item(1, ['home'])] } })
+    const postles = await createSdk(inAppCacheMaxAgeMs)
+    await postles.getNotifications()
+    network.fetchMock.mockClear()
+    return { postles, network }
+}
 
 const ids = (page: { results: { id: number }[] }) =>
     page.results.map((notification) => notification.id)
@@ -138,5 +151,39 @@ describe('in-app cache', () => {
         expect(network.calls()).toEqual(['GET notifications', 'GET notifications?cursor=page%202'])
         const cached = JSON.parse(store.get('@postles/inbox')!) as { id: number }[]
         expect(cached.map((notification) => notification.id)).toEqual([1, 2])
+    })
+    it('fetches on the first screen lookup after a launch', async () => {
+        const { network } = await filledSdk()
+        const relaunched = await createSdk()
+
+        await relaunched.getNotifications({ screen: 'home' })
+
+        expect(network.calls()).toEqual(['GET notifications'])
+    })
+
+    it('fetches on the next screen lookup after any Postles push', async () => {
+        const { postles, network } = await filledSdk()
+        await postles.getNotifications({ screen: 'home' })
+        expect(network.fetchMock).not.toHaveBeenCalled()
+
+        postles.handlePushNotification({ postles: 'true' })
+        await postles.getNotifications({ screen: 'home' })
+
+        expect(network.calls()).toEqual(['GET notifications'])
+    })
+
+    it('honours a configured max age', async () => {
+        const start = Date.now()
+        const { postles, network } = await filledSdk(60_000)
+        const now = vi.spyOn(Date, 'now')
+
+        now.mockReturnValue(start + 59_000)
+        await postles.getNotifications({ screen: 'home' })
+        expect(network.fetchMock).not.toHaveBeenCalled()
+
+        now.mockReturnValue(start + 61_000)
+        await postles.getNotifications({ screen: 'home' })
+        expect(network.calls()).toEqual(['GET notifications'])
+        now.mockRestore()
     })
 })

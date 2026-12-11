@@ -2,6 +2,8 @@
 export interface PostlesConfig {
     apiKey: string
     urlEndpoint: string
+    /** How long cached in-app messages answer screen lookups before a refetch. Default: 5 minutes */
+    inAppCacheMaxAgeMs?: number
 }
 
 // Wire format types (snake_case, sent to API)
@@ -140,7 +142,7 @@ export interface InAppRefreshOptions {
 }
 
 export interface GetNotificationsOptions extends InAppRefreshOptions {
-    /** Return only cached notifications for this screen, fetching when the cache is empty or 15 minutes old. */
+    /** Return only cached notifications for this screen, fetching when the cache is empty, stale or past its max age. */
     screen?: string
 }
 

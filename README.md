@@ -277,7 +277,7 @@ A marketer can limit an in-app message to named screens, such as `home`, on the 
 const { currentNotification, visible, dismiss } = useInAppMessages({ screen: 'home' })
 ```
 
-With `screen` set, the SDK reads a local cache of the user's unread messages instead of calling the server. It fetches only when the cache is empty or more than 15 minutes old, or when a silent in-app push arrives. Messages with no screens never show on a screen lookup, and a hook without `screen` shows every message as before.
+With `screen` set, the SDK reads a local cache of the user's unread messages instead of calling the server. It fetches only when the cache is empty or older than 5 minutes, and on the first lookup after the app launches, returns to the foreground or receives a Postles push. Set `inAppCacheMaxAgeMs` on the config to change the 5 minutes. Messages with no screens never show on a screen lookup, and a hook without `screen` shows every message as before.
 
 You can read the same list yourself with `postles.getNotifications({ screen: 'home' })`. The cache is cleared by `reset()` and whenever the signed-in user changes.
 

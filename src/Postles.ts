@@ -1,4 +1,4 @@
-import { Linking } from 'react-native'
+import { AppState, Linking } from 'react-native'
 import type {
     PostlesConfig,
     Identity,
@@ -25,7 +25,7 @@ import { generateUUID } from './utils'
 import { getDeviceInfo, getDeviceLocale, getDeviceTimezone } from './device'
 
 const inAppFetchThrottleMs = 30_000
-const inAppCacheMaxAgeMs = 15 * 60_000
+const defaultInAppCacheMaxAgeMs = 5 * 60_000
 const inAppCacheLimit = 100
 
 const normalizeScreen = (name: string): string => name.trim().toLowerCase()
@@ -66,6 +66,7 @@ export class Postles {
     private inbox: PostlesNotification[] = []
     private inboxFetchedAt = 0
     private inboxGeneration = 0
+    private inboxStale = true
     private pendingConsumes: number[] = []
     private consumedDuringFetch = new Set<number>()
 
@@ -107,6 +108,9 @@ export class Postles {
         postles.inbox = await storage.getInbox()
         postles.inboxFetchedAt = await storage.getInboxFetchedAt()
         postles.pendingConsumes = await storage.getPendingConsumes()
+        AppState.addEventListener('change', (state) => {
+            if (state === 'active') postles.inboxStale = true
+        })
         return postles
     }
 
@@ -231,9 +235,10 @@ export class Postles {
         screen: string,
         fresh: boolean
     ): Promise<Page<PostlesNotification>> {
+        const maxAge = this.config.inAppCacheMaxAgeMs ?? defaultInAppCacheMaxAgeMs
         const age = Date.now() - this.inboxFetchedAt
-        if (fresh || !this.inboxFetchedAt || age < 0 || age >= inAppCacheMaxAgeMs) {
-            await this.getNotifications({ fresh })
+        if (fresh || this.inboxStale || !this.inboxFetchedAt || age < 0 || age > maxAge) {
+            await this.getNotifications({ fresh: fresh || this.inboxStale })
         }
 
         const name = normalizeScreen(screen)
@@ -254,19 +259,26 @@ export class Postles {
         const generation = this.inboxGeneration
         const user = this.currentUser()
         this.consumedDuringFetch.clear()
-        if (this.pendingConsumes.length) await this.retryPendingConsumes(user)
+        this.inboxStale = false
 
         const results: PostlesNotification[] = []
-        let page: Page<any>
-        let cursor: string | undefined
-        do {
-            const path = cursor
-                ? `notifications?cursor=${encodeURIComponent(cursor)}`
-                : 'notifications'
-            page = await this.network.get<Page<any>>(path, user)
-            results.push(...(page.results ?? []).map(toNotification))
-            cursor = page.nextCursor
-        } while (cursor && results.length < inAppCacheLimit)
+        let page: Page<any> = { results: [] }
+        try {
+            if (this.pendingConsumes.length) await this.retryPendingConsumes(user)
+
+            let cursor: string | undefined
+            do {
+                const path = cursor
+                    ? `notifications?cursor=${encodeURIComponent(cursor)}`
+                    : 'notifications'
+                page = await this.network.get<Page<any>>(path, user)
+                results.push(...(page.results ?? []).map(toNotification))
+                cursor = page.nextCursor
+            } while (cursor && results.length < inAppCacheLimit)
+        } catch (error) {
+            this.inboxStale = true
+            throw error
+        }
 
         if (generation === this.inboxGeneration) {
             this.inbox = results
@@ -341,6 +353,7 @@ export class Postles {
     handlePushNotification(data?: Record<string, any> | null): boolean {
         if (!data || data.postles === undefined) return false
 
+        this.inboxStale = true
         this.requestInAppRefresh({ fresh: isSilentInAppPush(data) })
         return true
     }
@@ -526,6 +539,7 @@ export class Postles {
         this.inboxGeneration++
         this.inbox = []
         this.inboxFetchedAt = 0
+        this.inboxStale = true
         this.pendingConsumes = []
         await this.storage.clearInbox()
     }

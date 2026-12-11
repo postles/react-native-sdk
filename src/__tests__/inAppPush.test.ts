@@ -191,4 +191,21 @@ describe('in-app push', () => {
 
         expect(onNew.mock.calls).toEqual([[expect.objectContaining({ id: 1 })]])
     })
+    it('fetches on the next screen lookup after a return to the foreground with autoShow off', async () => {
+        const network = mockNetwork()
+        const postles = await createSdk()
+        hookEnv.postles = postles
+        useInAppMessages({ autoShow: false, screen: 'home' })
+        const filled = postles.getNotifications()
+        await network.settleAll()
+        await filled
+
+        postles.getNotifications({ screen: 'home' })
+        expect(network.notificationRequests()).toBe(1)
+
+        hookEnv.appStateListeners.forEach((listener) => listener('active'))
+        postles.getNotifications({ screen: 'home' })
+        expect(network.notificationRequests()).toBe(2)
+        await network.settleAll()
+    })
 })
