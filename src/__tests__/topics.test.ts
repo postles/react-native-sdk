@@ -4,6 +4,7 @@ vi.mock('react-native', () => ({
     Linking: { openURL: vi.fn() },
     Platform: { OS: 'ios' },
     NativeModules: {},
+    AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
 }))
 
 vi.mock('@react-native-async-storage/async-storage', () => ({

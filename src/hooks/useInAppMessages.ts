@@ -11,6 +11,8 @@ import { usePostles } from './usePostles'
 export interface UseInAppMessagesOptions {
     /** Fetch and show on mount, foreground and push; silent in-app pushes show even when false. Default: true */
     autoShow?: boolean
+    /** Show only notifications limited to this screen, read from the local cache. Default: every notification */
+    screen?: string
     /** Apply dark mode CSS class to HTML notifications. Default: false */
     useDarkMode?: boolean
     /** Called when a user triggers an action in the notification */
@@ -45,7 +47,7 @@ export interface UseInAppMessagesResult {
 export function useInAppMessages(
     options: UseInAppMessagesOptions = {}
 ): UseInAppMessagesResult {
-    const { autoShow = true } = options
+    const { autoShow = true, screen } = options
 
     const postles = usePostles()
 
@@ -123,14 +125,14 @@ export function useInAppMessages(
         if (!postles) return
 
         postles
-            .getNotifications({ fresh: options?.fresh === true })
+            .getNotifications({ fresh: options?.fresh === true, screen })
             .then((page) => processNotifications(page.results))
             .catch((err) => {
                 callbacks.current.onError?.(
                     err instanceof Error ? err : new Error(String(err))
                 )
             })
-    }, [postles, processNotifications])
+    }, [postles, screen, processNotifications])
 
     const dismiss = useCallback(() => {
         if (!postles || !currentNotification) return

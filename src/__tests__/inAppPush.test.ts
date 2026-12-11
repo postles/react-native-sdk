@@ -47,14 +47,14 @@ const notificationsPage = {
     ],
 }
 
-const mockNetwork = () => {
+const mockNetwork = (page: unknown = notificationsPage) => {
     const pending: (() => void)[] = []
     const fetchMock = vi.fn(
         (url: string) =>
             new Promise<Response>((resolve) => {
                 const respond = () =>
                     resolve(
-                        new Response(JSON.stringify(notificationsPage), {
+                        new Response(JSON.stringify(page), {
                             status: 200,
                             headers: { 'Content-Type': 'application/json' },
                         })
@@ -172,5 +172,40 @@ describe('in-app push', () => {
 
         expect(network.notificationRequests()).toBe(1)
         expect(onNew).toHaveBeenCalledTimes(2)
+    })
+
+    it('shows only the hook screen notifications after a silent push', async () => {
+        const network = mockNetwork({
+            results: [
+                { id: 1, content_type: 'html', content: { title: 'Home', screens: ['home'] } },
+                { id: 2, content_type: 'html', content: { title: 'Profile', screens: ['profile'] } },
+            ],
+        })
+        const postles = await createSdk()
+        hookEnv.postles = postles
+        const onNew = vi.fn(() => 'skip' as const)
+
+        useInAppMessages({ autoShow: false, screen: 'home', onNew })
+        postles.handlePushNotification(silentPush)
+        await network.settleAll()
+
+        expect(onNew.mock.calls).toEqual([[expect.objectContaining({ id: 1 })]])
+    })
+    it('fetches on the next screen lookup after a return to the foreground with autoShow off', async () => {
+        const network = mockNetwork()
+        const postles = await createSdk()
+        hookEnv.postles = postles
+        useInAppMessages({ autoShow: false, screen: 'home' })
+        const filled = postles.getNotifications()
+        await network.settleAll()
+        await filled
+
+        postles.getNotifications({ screen: 'home' })
+        expect(network.notificationRequests()).toBe(1)
+
+        hookEnv.appStateListeners.forEach((listener) => listener('active'))
+        postles.getNotifications({ screen: 'home' })
+        expect(network.notificationRequests()).toBe(2)
+        await network.settleAll()
     })
 })

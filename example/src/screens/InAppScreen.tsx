@@ -12,6 +12,7 @@ import type { InAppAction, PostlesNotification } from '@postles/react-native-sdk
 export default function InAppScreen() {
     const { currentNotification, visible, dismiss, refresh } = useInAppMessages({
         autoShow: true,
+        screen: 'home',
         onNew: (notification) => {
             console.log('[Postles] New in-app notification:', notification.id)
             // Return 'show' to display, 'skip' to ignore, or 'consume' to silently mark as read
