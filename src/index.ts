@@ -10,6 +10,7 @@ export type {
     InAppAction,
     InAppDisplayState,
     InAppRefreshOptions,
+    GetNotificationsOptions,
     IdentifyParams,
     TrackParams,
     Geo,

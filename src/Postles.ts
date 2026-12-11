@@ -10,6 +10,7 @@ import type {
     DeviceRegistrationParams,
     PostlesNotification,
     InAppRefreshOptions,
+    GetNotificationsOptions,
     Page,
     SubscriptionPreference,
     SubscriptionState,
@@ -24,6 +25,24 @@ import { generateUUID } from './utils'
 import { getDeviceInfo, getDeviceLocale, getDeviceTimezone } from './device'
 
 const inAppFetchThrottleMs = 30_000
+const inAppCacheMaxAgeMs = 15 * 60_000
+const inAppCacheLimit = 100
+
+const normalizeScreen = (name: string): string => name.trim().toLowerCase()
+
+const toNotification = (item: any): PostlesNotification => ({
+    id: item.id,
+    contentType: item.content_type,
+    content: {
+        ...item.content,
+        readOnShow: item.content?.read_on_show,
+        screens: Array.isArray(item.content?.screens)
+            ? item.content.screens.filter((name: unknown) => typeof name === 'string')
+            : [],
+    },
+    readAt: item.read_at,
+    expiresAt: item.expires_at,
+})
 
 const isSilentInAppPush = (data: Record<string, any>): boolean => {
     const check = data.check_in_app_messages
@@ -44,6 +63,11 @@ export class Postles {
     private inAppRefreshListeners = new Set<(options: InAppRefreshOptions) => void>()
     private notificationsInFlight: Promise<Page<PostlesNotification>> | null = null
     private notificationsQueued: Promise<Page<PostlesNotification>> | null = null
+    private inbox: PostlesNotification[] = []
+    private inboxFetchedAt = 0
+    private inboxGeneration = 0
+    private pendingConsumes: number[] = []
+    private consumedDuringFetch = new Set<number>()
 
     private constructor(
         config: PostlesConfig,
@@ -79,7 +103,11 @@ export class Postles {
 
         const externalId = await storage.getExternalId()
 
-        return new Postles(config, anonId, devId, externalId)
+        const postles = new Postles(config, anonId, devId, externalId)
+        postles.inbox = await storage.getInbox()
+        postles.inboxFetchedAt = await storage.getInboxFetchedAt()
+        postles.pendingConsumes = await storage.getPendingConsumes()
+        return postles
     }
 
     /**
@@ -97,8 +125,7 @@ export class Postles {
             await this.alias(this.anonymousId, params.id)
         }
 
-        this.externalId = params.id
-        await this.storage.setExternalId(params.id)
+        await this.setExternalId(params.id)
 
         const identity: Identity = {
             anonymous_id: this.anonymousId,
@@ -138,8 +165,7 @@ export class Postles {
      * from anonymous to known.
      */
     async alias(anonymousId: string, externalId: string): Promise<void> {
-        this.externalId = externalId
-        await this.storage.setExternalId(externalId)
+        await this.setExternalId(externalId)
 
         const alias: Alias = {
             anonymous_id: anonymousId,
@@ -173,8 +199,12 @@ export class Postles {
         await this.network.post('devices', device)
     }
 
-    /** Fetch in-app notifications; with `fresh`, refetch after any request already running. */
-    getNotifications(options: InAppRefreshOptions = {}): Promise<Page<PostlesNotification>> {
+    /** Fetch in-app notifications; `fresh` refetches after a running request, `screen` reads that screen's cached matches. */
+    getNotifications(options: GetNotificationsOptions = {}): Promise<Page<PostlesNotification>> {
+        if (options.screen !== undefined) {
+            return this.getScreenNotifications(options.screen, options.fresh === true)
+        }
+
         const inFlight = this.notificationsInFlight
         if (!inFlight) return this.startNotificationsFetch()
         if (!options.fresh) return inFlight
@@ -197,28 +227,97 @@ export class Postles {
         return request
     }
 
-    private async fetchNotifications(): Promise<Page<PostlesNotification>> {
-        const page = await this.network.get<Page<any>>('notifications', this.currentUser())
+    private async getScreenNotifications(
+        screen: string,
+        fresh: boolean
+    ): Promise<Page<PostlesNotification>> {
+        const age = Date.now() - this.inboxFetchedAt
+        if (fresh || !this.inboxFetchedAt || age < 0 || age >= inAppCacheMaxAgeMs) {
+            await this.getNotifications({ fresh })
+        }
+
+        const name = normalizeScreen(screen)
+        const now = Date.now()
         return {
-            ...page,
-            results: (page.results ?? []).map((item) => ({
-                id: item.id,
-                contentType: item.content_type,
-                content: {
-                    ...item.content,
-                    readOnShow: item.content?.read_on_show,
-                },
-                readAt: item.read_at,
-                expiresAt: item.expires_at,
-            })),
+            results: this.inbox.filter(
+                (notification) =>
+                    !this.pendingConsumes.includes(notification.id) &&
+                    !(notification.expiresAt && Date.parse(notification.expiresAt) <= now) &&
+                    notification.content.screens.some(
+                        (candidate) => normalizeScreen(candidate) === name
+                    )
+            ),
         }
     }
 
-    /**
-     * Mark a notification as read/consumed.
-     */
+    private async fetchNotifications(): Promise<Page<PostlesNotification>> {
+        const generation = this.inboxGeneration
+        const user = this.currentUser()
+        this.consumedDuringFetch.clear()
+        if (this.pendingConsumes.length) await this.retryPendingConsumes(user)
+
+        const results: PostlesNotification[] = []
+        let page: Page<any>
+        let cursor: string | undefined
+        do {
+            const path = cursor
+                ? `notifications?cursor=${encodeURIComponent(cursor)}`
+                : 'notifications'
+            page = await this.network.get<Page<any>>(path, user)
+            results.push(...(page.results ?? []).map(toNotification))
+            cursor = page.nextCursor
+        } while (cursor && results.length < inAppCacheLimit)
+
+        if (generation === this.inboxGeneration) {
+            this.inbox = results
+                .filter(
+                    ({ id }) =>
+                        !this.pendingConsumes.includes(id) && !this.consumedDuringFetch.has(id)
+                )
+                .slice(0, inAppCacheLimit)
+            this.inboxFetchedAt = Date.now()
+            await this.storage.setInbox(this.inbox, this.inboxFetchedAt)
+        }
+
+        return { ...page, results }
+    }
+
+    private async retryPendingConsumes(user: Alias): Promise<void> {
+        const generation = this.inboxGeneration
+        const attempts = await Promise.allSettled(
+            this.pendingConsumes.map(async (id) => {
+                await this.network.put(`notifications/${id}`, user)
+                return id
+            })
+        )
+        if (generation !== this.inboxGeneration) return
+
+        const sent = attempts.flatMap((attempt) =>
+            attempt.status === 'fulfilled' ? [attempt.value] : []
+        )
+        this.pendingConsumes = this.pendingConsumes.filter((id) => !sent.includes(id))
+        await this.storage.setPendingConsumes(this.pendingConsumes)
+    }
+
+    /** Mark a notification as read; it leaves the cache at once and a failed request is retried on the next fetch. */
     async consume(notification: PostlesNotification): Promise<void> {
-        await this.network.put(`notifications/${notification.id}`, this.currentUser())
+        const generation = this.inboxGeneration
+        this.consumedDuringFetch.add(notification.id)
+        this.inbox = this.inbox.filter((cached) => cached.id !== notification.id)
+        await this.storage.setInbox(this.inbox, this.inboxFetchedAt)
+
+        try {
+            await this.network.put(`notifications/${notification.id}`, this.currentUser())
+        } catch (error) {
+            if (
+                generation === this.inboxGeneration &&
+                !this.pendingConsumes.includes(notification.id)
+            ) {
+                this.pendingConsumes = [...this.pendingConsumes, notification.id]
+                await this.storage.setPendingConsumes(this.pendingConsumes)
+            }
+            throw error
+        }
     }
 
     onInAppRefresh(listener: (options: InAppRefreshOptions) => void): () => void {
@@ -404,6 +503,7 @@ export class Postles {
         this.anonymousId = newAnonymousId
         this.externalId = null
 
+        await this.clearInbox()
         await this.storage.setAnonymousId(newAnonymousId)
         await this.storage.setExternalId(null)
     }
@@ -414,6 +514,20 @@ export class Postles {
 
     getExternalId(): string | null {
         return this.externalId
+    }
+
+    private async setExternalId(externalId: string): Promise<void> {
+        if (externalId !== this.externalId) await this.clearInbox()
+        this.externalId = externalId
+        await this.storage.setExternalId(externalId)
+    }
+
+    private async clearInbox(): Promise<void> {
+        this.inboxGeneration++
+        this.inbox = []
+        this.inboxFetchedAt = 0
+        this.pendingConsumes = []
+        await this.storage.clearInbox()
     }
 
     private currentUser(): Alias {

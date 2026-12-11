@@ -269,6 +269,18 @@ function HomeScreen() {
 }
 ```
 
+### Screens
+
+A marketer can limit an in-app message to named screens, such as `home`, on the template's Advanced tab. Pass `screen` to the hook on that screen and it shows only the messages limited to it. Names are not case sensitive.
+
+```tsx
+const { currentNotification, visible, dismiss } = useInAppMessages({ screen: 'home' })
+```
+
+With `screen` set, the SDK reads a local cache of the user's unread messages instead of calling the server. It fetches only when the cache is empty or more than 15 minutes old, or when a silent in-app push arrives. Messages with no screens never show on a screen lookup, and a hook without `screen` shows every message as before.
+
+You can read the same list yourself with `postles.getNotifications({ screen: 'home' })`. The cache is cleared by `reset()` and whenever the signed-in user changes.
+
 ## Deep Link Handling
 
 `handleDeepLink` registers the click with Postles and opens the destination URL via `Linking.openURL`.
@@ -422,6 +434,7 @@ Returns the `Postles` instance from context, or `null` while the SDK is initiali
 | `.setTopics(updates)` | Save up to 100 topic changes in one request |
 | `.subscribeTopic(id)` | Subscribe the user to a topic |
 | `.unsubscribeTopic(id)` | Unsubscribe the user from a topic |
+| `.getNotifications(options?)` | Fetch unread in-app messages; with `{ screen }`, read the cached ones for that screen |
 | `.handlePushNotification(data)` | Check for in-app messages when a Postles push arrives |
 | `.requestInAppRefresh(options?)` | Trigger an in-app message check yourself; throttled unless `{ fresh: true }` |
 | `.reset()` | Reset session on logout |
@@ -435,6 +448,7 @@ Returns the `Postles` instance from context, or `null` while the SDK is initiali
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `autoShow` | `boolean` | `true` | Fetch and show notifications on mount, on foreground, and on push receipt. Silent in-app pushes show even when `false` |
+| `screen` | `string` | — | Show only messages limited to this screen, read from the local cache |
 | `useDarkMode` | `boolean` | `false` | Apply dark mode CSS class to HTML notifications |
 | `onNew` | `(n) => 'show' \| 'skip' \| 'consume'` | `'show'` | Filter or consume individual notifications |
 | `onAction` | `(action, context, n) => void` | — | Called when the user triggers an action |

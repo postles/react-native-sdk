@@ -56,6 +56,8 @@ export interface NotificationContent {
     title: string
     body: string
     readOnShow?: boolean
+    /** Screen names this notification is limited to; empty means any screen. */
+    screens: string[]
     custom?: Record<string, string>
     context?: Record<string, string>
 }
@@ -135,6 +137,11 @@ export type InAppDisplayState = 'show' | 'skip' | 'consume'
 export interface InAppRefreshOptions {
     /** Skip the 30 second limit and any fetch already running; set for silent in-app pushes. */
     fresh?: boolean
+}
+
+export interface GetNotificationsOptions extends InAppRefreshOptions {
+    /** Return only cached notifications for this screen, fetching when the cache is empty or 15 minutes old. */
+    screen?: string
 }
 
 // Public API parameter types (user-facing, camelCase)
