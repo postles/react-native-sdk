@@ -239,6 +239,8 @@ export class Postles {
         const age = Date.now() - this.inboxFetchedAt
         if (fresh || this.inboxStale || !this.inboxFetchedAt || age < 0 || age > maxAge) {
             await this.getNotifications({ fresh: fresh || this.inboxStale })
+        } else if (this.notificationsInFlight) {
+            await this.notificationsInFlight
         }
 
         const name = normalizeScreen(screen)

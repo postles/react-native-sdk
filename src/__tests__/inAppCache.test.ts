@@ -186,4 +186,19 @@ describe('in-app cache', () => {
         expect(network.calls()).toEqual(['GET notifications'])
         now.mockRestore()
     })
+    it('makes a second screen lookup after a push wait for the fetch the first one started', async () => {
+        const { postles } = await filledSdk()
+        const network = mockNetwork({
+            notifications: { results: [item(1, ['home']), item(2, ['profile'])] },
+        })
+
+        postles.handlePushNotification({ postles: 'true' })
+        const [, profile] = await Promise.all([
+            postles.getNotifications({ screen: 'home' }),
+            postles.getNotifications({ screen: 'profile' }),
+        ])
+
+        expect(ids(profile)).toEqual([2])
+        expect(network.calls()).toEqual(['GET notifications'])
+    })
 })
