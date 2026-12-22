@@ -61,6 +61,7 @@ export function useInAppMessages(
     const notificationQueue = useRef<PostlesNotification[]>([])
     const currentRef = useRef<PostlesNotification | null>(null)
     const visibleRef = useRef(false)
+    const identityGeneration = useRef(0)
 
     useEffect(() => {
         visibleRef.current = visible
@@ -122,9 +123,14 @@ export function useInAppMessages(
     const refresh = useCallback((options?: InAppRefreshOptions) => {
         if (!postles) return
 
+        const generation = identityGeneration.current
         postles
             .getNotifications({ fresh: options?.fresh === true })
-            .then((page) => processNotifications(page.results))
+            .then((page) => {
+                if (generation === identityGeneration.current) {
+                    return processNotifications(page.results)
+                }
+            })
             .catch((err) => {
                 callbacks.current.onError?.(
                     err instanceof Error ? err : new Error(String(err))
@@ -154,6 +160,16 @@ export function useInAppMessages(
             if (autoShow || options.fresh) refresh(options)
         })
     }, [autoShow, postles, refresh])
+
+    useEffect(() => {
+        if (!postles) return
+
+        return postles.onIdentityChange(() => {
+            identityGeneration.current += 1
+            notificationQueue.current = []
+            showNext()
+        })
+    }, [postles, showNext])
 
     useEffect(() => {
         if (!autoShow || !postles) return

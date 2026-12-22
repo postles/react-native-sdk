@@ -64,8 +64,9 @@ function ProfileScreen() {
 
 ```typescript
 interface PostlesConfig {
-    apiKey: string       // Your Postles public API key
-    urlEndpoint: string  // Your Postles instance URL
+    apiKey: string            // Your Postles public API key
+    urlEndpoint: string       // Your Postles instance URL
+    allowedSchemes?: string[] // Extra schemes handleDeepLink may open, e.g. ['myapp']
 }
 ```
 
@@ -103,7 +104,7 @@ await postles.identify({
 
 ### Reset
 
-Call `reset()` on logout. This generates a new anonymous ID and clears the external ID.
+Call `reset()` on logout. This generates a new anonymous ID and clears the external ID. `useInAppMessages` also drops any messages it has waiting or on screen, so the next person to sign in on the device never sees them. Calling `identify()` with a different user ID does the same.
 
 ```tsx
 const postles = usePostles()
@@ -234,6 +235,8 @@ Your app does not need to fetch messages itself. While `autoShow` is on, `useInA
 
 When Postles sends an in-app message, it follows it with a silent push. Hand that push to `handlePushNotification` and the hook fetches straight away, without waiting out the 30 second limit, and shows the message immediately. This happens with `autoShow: false` too. Each new message passes through `onNew` first, so that is where your app decides to show, skip or consume it.
 
+A tap on an `https` link inside a message opens it in the browser. Every other navigation is blocked, including other schemes, links inside iframes and, on iOS, page scripts that change the location. `postles://` and the older `parcelvoy://` action links still work as before.
+
 Messages only show while the app is open. A push that arrives while the app is in the background shows its message the next time the app comes to the foreground.
 
 ```tsx
@@ -272,6 +275,12 @@ function HomeScreen() {
 ## Deep Link Handling
 
 `handleDeepLink` registers the click with Postles and opens the destination URL via `Linking.openURL`.
+
+It only opens `https` destinations. If your campaigns link into your own app through a custom scheme, list that scheme in `allowedSchemes` when you configure the SDK; any other destination is ignored and `handleDeepLink` returns `null`.
+
+```tsx
+<PostlesProvider config={{ apiKey, urlEndpoint, allowedSchemes: ['myapp'] }}>
+```
 
 ```tsx
 const postles = usePostles()
@@ -426,7 +435,7 @@ Returns the `Postles` instance from context, or `null` while the SDK is initiali
 | `.requestInAppRefresh(options?)` | Trigger an in-app message check yourself; throttled unless `{ fresh: true }` |
 | `.reset()` | Reset session on logout |
 | `.isPostlesDeepLink(url)` | Check if URL is a Postles deep link |
-| `.handleDeepLink(url)` | Track click and open the destination URL |
+| `.handleDeepLink(url)` | Track click and open the destination URL if it is `https` or in `allowedSchemes` |
 | `.getAnonymousId()` | Get current anonymous ID |
 | `.getExternalId()` | Get current external ID |
 

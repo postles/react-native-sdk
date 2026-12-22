@@ -42,6 +42,7 @@ export class Postles {
     private deviceId: string
     private lastInAppFetch = 0
     private inAppRefreshListeners = new Set<(options: InAppRefreshOptions) => void>()
+    private identityChangeListeners = new Set<() => void>()
     private notificationsInFlight: Promise<Page<PostlesNotification>> | null = null
     private notificationsQueued: Promise<Page<PostlesNotification>> | null = null
 
@@ -92,6 +93,8 @@ export class Postles {
      * Call identify whenever user traits change to keep them updated.
      */
     async identify(params: IdentifyParams): Promise<void> {
+        const previousId = this.externalId
+
         // Auto-alias when transitioning from anonymous to known
         if (!this.externalId && params.id) {
             await this.alias(this.anonymousId, params.id)
@@ -99,6 +102,7 @@ export class Postles {
 
         this.externalId = params.id
         await this.storage.setExternalId(params.id)
+        if (previousId && previousId !== params.id) this.emitIdentityChange()
 
         const identity: Identity = {
             anonymous_id: this.anonymousId,
@@ -226,6 +230,19 @@ export class Postles {
         return () => {
             this.inAppRefreshListeners.delete(listener)
         }
+    }
+
+    onIdentityChange(listener: () => void): () => void {
+        this.identityChangeListeners.add(listener)
+        return () => {
+            this.identityChangeListeners.delete(listener)
+        }
+    }
+
+    private emitIdentityChange(): void {
+        this.notificationsInFlight = null
+        this.notificationsQueued = null
+        this.identityChangeListeners.forEach((listener) => listener())
     }
 
     /** Ask mounted `useInAppMessages` hooks to check for messages, once per 30 seconds unless `fresh`. */
@@ -368,29 +385,32 @@ export class Postles {
      * Handle a Postles deep link.
      *
      * Registers the click with the Postles API and opens the destination
-     * URL via Linking.openURL. Returns the redirect URL, or null if the
-     * URL is not a Postles deep link.
+     * URL via Linking.openURL when it is `https` or in `allowedSchemes`.
+     * Returns the opened URL, or null otherwise.
      */
     handleDeepLink(url: string): string | null {
         if (!this.isPostlesDeepLink(url)) return null
 
         try {
-            const parsed = new URL(url)
-            const redirect = parsed.searchParams.get('r')
-            if (!redirect) return null
+            const redirect = new URL(url).searchParams.get('r')
+            if (!redirect || !this.isAllowedRedirect(redirect)) return null
 
-            const decoded = decodeURIComponent(redirect)
-
-            // Fire the click tracking request (fire-and-forget)
             fetch(url, { method: 'GET' }).catch(() => {})
+            Linking.openURL(redirect).catch(() => {})
 
-            // Open the redirect URL
-            Linking.openURL(decoded).catch(() => {})
-
-            return decoded
+            return redirect
         } catch {
             return null
         }
+    }
+
+    private isAllowedRedirect(redirect: string): boolean {
+        const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(redirect)?.[1].toLowerCase()
+        if (!scheme) return false
+        if (scheme === 'https') return true
+        return (this.config.allowedSchemes ?? []).some(
+            (allowed) => allowed.toLowerCase().replace(/:$/, '') === scheme
+        )
     }
 
     /**
@@ -403,6 +423,8 @@ export class Postles {
         const newAnonymousId = generateUUID()
         this.anonymousId = newAnonymousId
         this.externalId = null
+
+        this.emitIdentityChange()
 
         await this.storage.setAnonymousId(newAnonymousId)
         await this.storage.setExternalId(null)
