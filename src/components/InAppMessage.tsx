@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useEffect } from 'react'
-import { Modal, StyleSheet, Linking } from 'react-native'
+import { Modal, StyleSheet, Linking, Platform } from 'react-native'
 import type {
     PostlesNotification,
     InAppAction,
@@ -39,6 +39,35 @@ const INJECTED_JS = `
 })();
 `
 
+const ACTION_SCHEME = /^(postles|parcelvoy):\/\//i
+
+const isActionUrl = (url: string) => ACTION_SCHEME.test(url)
+
+export interface LoadRequest {
+    url: string
+    isTopFrame?: boolean
+    navigationType?: string
+}
+
+const isTopFrameClick = (request: LoadRequest) =>
+    request.isTopFrame !== false &&
+    (Platform.OS !== 'ios' || request.navigationType === 'click')
+
+export function shouldStartInAppLoad(
+    request: LoadRequest,
+    onActionUrl: (url: string) => void
+): boolean {
+    const url = request.url
+    if (url === 'about:blank') return true
+
+    if (isActionUrl(url)) {
+        onActionUrl(url)
+    } else if (url.startsWith('https://') && isTopFrameClick(request)) {
+        Linking.openURL(url).catch(() => {})
+    }
+    return false
+}
+
 const DARK_MODE_JS = `
 document.documentElement.classList.add('darkMode');
 true;
@@ -68,7 +97,7 @@ export function InAppMessage({
 
     const handlePostlesUrl = useCallback(
         (url: string) => {
-            if (url === 'postles://dismiss') {
+            if (url.replace(ACTION_SCHEME, '') === 'dismiss') {
                 if (!dismissedRef.current) {
                     dismissedRef.current = true
                     onDismiss(notification)
@@ -103,34 +132,13 @@ export function InAppMessage({
         (navState: { url: string }) => {
             const url = navState.url
             if (!url || url === 'about:blank') return
-            if (url.startsWith('postles://')) {
-                handlePostlesUrl(url)
-            }
+            if (isActionUrl(url)) handlePostlesUrl(url)
         },
         [handlePostlesUrl]
     )
 
     const handleShouldStartLoad = useCallback(
-        (event: { url: string }): boolean => {
-            const url = event.url
-
-            // Allow initial HTML load
-            if (url === 'about:blank') return true
-
-            // Block postles:// scheme URLs and handle them
-            if (url.startsWith('postles://')) {
-                handlePostlesUrl(url)
-                return false
-            }
-
-            // Block external URLs and open in system browser
-            if (url.startsWith('http://') || url.startsWith('https://')) {
-                Linking.openURL(url).catch(() => {})
-                return false
-            }
-
-            return true
-        },
+        (request: LoadRequest) => shouldStartInAppLoad(request, handlePostlesUrl),
         [handlePostlesUrl]
     )
 
@@ -144,7 +152,7 @@ export function InAppMessage({
             // Android last-resort fallback: if the WebView emits ERR_UNKNOWN_URL_SCHEME
             // for a postles:// URL before onShouldStartLoadWithRequest could block it,
             // handle it here instead of surfacing a load error.
-            if (url?.startsWith('postles://')) {
+            if (url && isActionUrl(url)) {
                 handlePostlesUrl(url)
                 return
             }
@@ -178,7 +186,9 @@ export function InAppMessage({
             <WebView
                 source={{ html: content.html }}
                 style={styles.webView}
+                // react-native-webview opens non-matching origins with Linking itself, skipping our check.
                 originWhitelist={['*']}
+                setSupportMultipleWindows={false}
                 javaScriptEnabled
                 injectedJavaScript={
                     INJECTED_JS + (useDarkMode ? DARK_MODE_JS : LIGHT_MODE_JS)

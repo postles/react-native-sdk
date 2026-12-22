@@ -2,6 +2,8 @@
 export interface PostlesConfig {
     apiKey: string
     urlEndpoint: string
+    /** Schemes besides `https` that `handleDeepLink` may open, e.g. `['myapp']`. Default: none. */
+    allowedSchemes?: string[]
 }
 
 // Wire format types (snake_case, sent to API)

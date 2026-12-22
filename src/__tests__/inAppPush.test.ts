@@ -173,4 +173,20 @@ describe('in-app push', () => {
         expect(network.notificationRequests()).toBe(1)
         expect(onNew).toHaveBeenCalledTimes(2)
     })
+
+    it('empties the queue and current message after reset', async () => {
+        const network = mockNetwork()
+        const postles = await createSdk()
+        hookEnv.postles = postles
+        const onNew = vi.fn(() => 'show' as const)
+
+        const { refresh } = useInAppMessages({ autoShow: false, onNew })
+        refresh()
+        await network.settleAll()
+        await postles.reset()
+        refresh()
+        await network.settleAll()
+
+        expect(onNew).toHaveBeenCalledTimes(4)
+    })
 })
