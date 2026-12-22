@@ -25,8 +25,19 @@ describe('link safety', () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response()))
         const postles = await Postles.create({ apiKey: 'public-key', urlEndpoint: 'https://host' })
 
-        expect(postles.handleDeepLink('https://host/c?r=otherapp%3A%2F%2Fpay')).toBeNull()
+        expect(postles.handleDeepLink('https://host/c?r=otherapp%253A%252F%252Fpay')).toBeNull()
         expect(Linking.openURL).not.toHaveBeenCalled()
+    })
+
+    it('opens an https deep link redirect encoded the way the backend sends it', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => new Response()))
+        const postles = await Postles.create({ apiKey: 'public-key', urlEndpoint: 'https://host' })
+
+        expect(postles.handleDeepLink('https://host/c?r=https%253A%252F%252Fshop.com%252Fa')).toBe(
+            'https://shop.com/a'
+        )
+        expect(Linking.openURL).toHaveBeenCalledWith('https://shop.com/a')
+        vi.mocked(Linking.openURL).mockClear()
     })
 
     it('blocks non-https schemes and https requests outside the top frame in the in-app WebView', () => {

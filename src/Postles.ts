@@ -392,8 +392,12 @@ export class Postles {
         if (!this.isPostlesDeepLink(url)) return null
 
         try {
-            const redirect = new URL(url).searchParams.get('r')
-            if (!redirect || !this.isAllowedRedirect(redirect)) return null
+            const encoded = new URL(url).searchParams.get('r')
+            if (!encoded) return null
+
+            // The backend encodes `r` before setting it as a query param, so it arrives encoded twice.
+            const redirect = decodeURIComponent(encoded)
+            if (!this.isAllowedRedirect(redirect)) return null
 
             fetch(url, { method: 'GET' }).catch(() => {})
             Linking.openURL(redirect).catch(() => {})
